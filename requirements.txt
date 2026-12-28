@@ -1,9 +1,9 @@
 pyaudio
 google-cloud-speech
 google-cloud-translate
+google-genai
 requests
 python-dotenv
-webrtcvad
 numpy
 sounddevice
 pyinstaller

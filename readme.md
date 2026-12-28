@@ -2,7 +2,7 @@
 
 Sistema automatizado para transcrever pregações em inglês, traduzir para português e exibir legendas sincronizadas no ProPresenter.
 
-![Python](https://img.shields.io/badge/Python-3.8+-blue.svg)
+![Python](https://img.shields.io/badge/Python-3.11+-blue.svg)
 ![Google Cloud](https://img.shields.io/badge/Google%20Cloud-Speech%20%26%20Translation-orange.svg)
 ![Status](https://img.shields.io/badge/Status-Production%20Ready-green.svg)
 
@@ -29,7 +29,7 @@ Sistema automatizado para transcrever pregações em inglês, traduzir para port
 Este sistema foi desenvolvido especificamente para igrejas que recebem pregadores internacionais. Ele:
 
 1. **Captura** o áudio do pregador via microfone
-2. **Transcreve** em tempo real usando Google Cloud Speech-to-Text
+2. **Transcreve** em tempo real usando Gemini ou Google Cloud Speech-to-Text
 3. **Traduz** automaticamente para português brasileiro
 4. **Exibe** as legendas no ProPresenter de forma sincronizada
 
@@ -59,7 +59,8 @@ Este sistema foi desenvolvido especificamente para igrejas que recebem pregadore
 - Detecção automática de silêncio (não processa áudio vazio)
 - Commits forçados em frases longas (evita acúmulo de texto)
 - Limite configurável de palavras antes de exibir
-- Cache de traduções
+- Captura, transcrição, tradução e tela independentes (uma não trava a outra)
+- Reconexão automática sem limite de tentativas
 
 ### 🎮 Controles em Tempo Real
 - Pausar/Retomar transcrição
@@ -79,7 +80,7 @@ Este sistema foi desenvolvido especificamente para igrejas que recebem pregadore
 ## 📦 Requisitos
 
 ### Software
-- Python 3.8 ou superior
+- Python 3.11 ou superior
 - PyAudio (captura de áudio)
 - Google Cloud Speech-to-Text API
 - Google Cloud Translation API
@@ -92,6 +93,7 @@ Este sistema foi desenvolvido especificamente para igrejas que recebem pregadore
 - Conexão de internet estável (mínimo 5 Mbps)
 
 ### Credenciais
+- Uma chave do Gemini ([Google AI Studio](https://aistudio.google.com/apikey)), **ou**
 - Conta Google Cloud com APIs habilitadas:
   - Cloud Speech-to-Text API
   - Cloud Translation API
@@ -105,7 +107,7 @@ Este sistema foi desenvolvido especificamente para igrejas que recebem pregadore
 
 ```bash
 git clone https://github.com/ViniciusFalcheti/realtime-translator.git
-cd transcricao-igreja
+cd realtime-translator
 ```
 
 ### 2. Crie um Ambiente Virtual
@@ -133,7 +135,7 @@ pyaudio>=0.2.11
 python-dotenv>=0.19.0
 google-cloud-speech>=2.16.0
 google-cloud-translate>=3.8.0
-asyncio>=3.4.3
+google-genai>=3.12.0
 ```
 
 ### 4. Instale PyAudio (Windows)
@@ -152,7 +154,26 @@ pip install PyAudio-0.2.11-cp311-cp311-win_amd64.whl
 
 ## ⚙️ Configuração
 
-### 1. Configure o Google Cloud
+### 1. Escolha quem transcreve e traduz
+
+**Gemini:** preencha `GEMINI_API_KEY` no `.env`. Não precisa do Google Cloud.
+
+| Variável | Padrão | Uso |
+|---|---|---|
+| `AI_ENGINE` | `gemini` se houver chave, senão `google` | Quem transcreve e traduz |
+| `GEMINI_STT_MODEL` | `gemini-transcribe-live-1` | Transcrição ao vivo |
+| `GEMINI_TRANSLATE_MODEL` | `gemini-3.1-flash-lite` | Tradução |
+| `GEMINI_BACKUP_MODEL` | `gemini-3.5-flash-lite` | Entra se a tradução passar de 1,2 s ou falhar |
+
+O glossário da tradução fica em `INSTRUCTION`, no `gemini_engine.py`.
+
+Para medir com uma gravação, sem enviar nada ao ProPresenter:
+
+```bash
+python tests/measure_wav.py pregacao.wav 60
+```
+
+**Google Cloud** (`AI_ENGINE=google`):
 
 1. Acesse [Google Cloud Console](https://console.cloud.google.com)
 2. Crie um novo projeto ou selecione um existente
@@ -184,15 +205,16 @@ Crie um arquivo `.env` na raiz do projeto:
 CHANNELS=1                      # 1 = Mono, 2 = Estéreo
 RATE=16000                      # Taxa de amostragem (16kHz recomendado)
 CHUNK=1600                      # Tamanho do buffer de áudio
-INPUT_DEVICE_INDEX=0            # Índice do microfone (use teste_microfone.py)
+INPUT_DEVICE_INDEX=0            # Índice do microfone (use input_list.py)
 
 # ===== DETECÇÃO DE FALA =====
 SILENCE_THRESHOLD=0.015         # Limiar RMS para detecção de som (ajuste conforme ambiente)
-PAUSE_DETECTION_TIME=2.0        # Tempo de silêncio para considerar fim de frase (segundos)
+PAUSE_DETECTION_TIME=1.0        # Segundos sem texto novo para fechar a frase
 
 # ===== MODO DE OPERAÇÃO =====
 OPERATION_MODE=interpreter      # "interpreter" ou "continuous"
-MAX_WORDS_BEFORE_COMMIT=12      # Força commit após N palavras (evita previews gigantes)
+MAX_WORDS_BEFORE_COMMIT=15      # Divide frases longas (no modo contínuo usa 2/3 disso)
+STT_MODEL=latest_long           # Modelo do Google Speech-to-Text
 
 # ===== GOOGLE CLOUD =====
 GCP_PROJECT_ID=seu-projeto-id
@@ -229,7 +251,44 @@ INPUT_DEVICE_INDEX=1
 
 ## 🎮 Uso
 
-### Modo Desenvolvimento (Python)
+### Janela
+
+```bash
+python app.py
+```
+
+Com `--iniciar`, a janela já abre traduzindo (útil em um atalho).
+
+Escolha a entrada de áudio e o canal, confira o **Nível** e clique em **Iniciar**. As configurações
+ficam salvas no `.env`, que continua podendo ser editado à mão. Para ensaiar, desmarque
+**Enviar legendas ao ProPresenter**.
+
+### Legenda no telão
+
+Com **Mostrar em: Telão**, o programa usa a camada de Mensagens do ProPresenter. Na primeira legenda ele
+cria a mensagem **Legenda da tradução**. Para mudar fonte, tamanho ou posição, troque o tema dela no
+ProPresenter; o programa só troca o texto. O Look em uso precisa ter **Mensagens** ligada na tela do telão.
+
+A legenda some depois de 8 segundos sem fala. O tempo é ajustável em **Sumir após**; 0 desliga.
+
+### Antivírus
+
+O Kaspersky pede autorização quando o programa abre o microfone, e o áudio só começa depois de aceitar.
+Abra o programa antes do culto e autorize de forma permanente. Um `.exe` novo pode pedir de novo.
+
+### Dante
+
+No PC da projeção, use o Dante Virtual Soundcard no modo **WDM** (no modo ASIO a entrada não aparece
+para o programa). No Dante Controller, envie o canal do pregador para um dos canais de recepção do PC.
+Na janela, escolha a entrada do Dante e o **Canal** 1 ou 2, conforme o lado do par em que ele chegou.
+
+### Frases inventadas
+
+A transcrição do Gemini às vezes inventa texto que ninguém disse. O programa descarta o que chega mais
+rápido do que se fala, o que tem formatação de texto e o que claramente não é pregação. Cada descarte
+aparece no registro como `[FILTRO]`.
+
+### Terminal (Python)
 
 ```bash
 python main.py
@@ -325,20 +384,22 @@ pip install pyinstaller
 
 # Gere o executável
 pyinstaller --name="TranscricaoIgreja" \
-            --console \
-            --onefile \
-            --icon="icone.ico" \
-            main.py
+            --windowed \
+            --onedir \
+            app.py
 ```
+
+Distribua a pasta `dist/TranscricaoIgreja` inteira. O `.env` fica nela, ao lado do `.exe`. Com
+`--onefile` sai um arquivo só, mas ele leva uns 20 segundos para abrir. Sem ele, a janela abre com os valores padrão e o cria.
 
 ### Estrutura para Distribuição
 
 ```
 📁 TranscricaoIgreja/
 ├── 📄 TranscricaoIgreja.exe
+├── 📁 _internal/
 ├── 📄 .env
-├── 📄 presenter_api.py
-├── 📄 credenciais_google.json
+├── 📄 credenciais_google.json   (só para AI_ENGINE=google)
 ├── 📄 README.txt
 ├── 📄 INSTRUCOES_CULTO.pdf
 ```
@@ -381,7 +442,7 @@ echo %GOOGLE_APPLICATION_CREDENTIALS% # Windows
 **Soluções:**
 ```bash
 # Liste dispositivos disponíveis
-python teste_microfone.py
+python input_list.py
 
 # Atualize o índice no .env
 INPUT_DEVICE_INDEX=1  # Use o índice correto
@@ -399,10 +460,11 @@ INPUT_DEVICE_INDEX=1  # Use o índice correto
 # Reduza o chunk para maior responsividade
 CHUNK=800  # Valor menor = mais rápido
 
-# Use modelo mais leve (no código, linha do model=)
-model="command_and_search"  # Mais rápido
-# ao invés de
-model="latest_long"  # Mais preciso mas lento
+# Feche a frase mais cedo na pausa
+PAUSE_DETECTION_TIME=0.7
+
+# Compare com o modelo para falas curtas
+STT_MODEL=latest_short
 ```
 
 ### ❌ Muitos erros de transcrição
@@ -422,9 +484,9 @@ SILENCE_THRESHOLD=0.025  # Menos sensível (ignora ruído)
 - Evite eco (sala com cortinas/carpete)
 
 3. **Adicione vocabulário personalizado:**
-No código, adicione termos específicos:
+Em `main.py`, adicione termos específicos:
 ```python
-phrases=[
+SPEECH_PHRASES = list(BOOKS) + [
     # Adicione nomes próprios que o pregador usa frequentemente
     "Spurgeon", "Wesley", "Edwards",
     # Termos teológicos específicos
@@ -437,7 +499,7 @@ phrases=[
 O sistema já corrige automaticamente muitos casos, mas se persistir:
 
 ```python
-# No código, função preprocess_biblical_references()
+# Em captions.py, função preprocess_biblical_references()
 # Adicione correções personalizadas:
 
 # Exemplo: Se "first John" está virando "1st June"
